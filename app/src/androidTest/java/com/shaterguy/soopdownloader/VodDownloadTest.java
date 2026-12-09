@@ -140,6 +140,18 @@ public final class VodDownloadTest extends InstrumentationTestCase {
         }
     }
 
+    public void testServerExplainsFailedPermissionCheckInShareFlow() throws Exception {
+        share(VodFixture.ACCOUNT_DENIED);
+        awaitFinished(VodFixture.ACCOUNT_DENIED);
+        assertEquals(Arrays.asList("CHK"), fixture.requests);
+        String phase = prefs.getString("phase", "");
+        assertTrue(phase, phase.contains("응답 코드 -2"));
+        assertTrue(phase, phase.contains("다운로드 권한이 없습니다."));
+        assertEquals("https://vod.sooplive.com/player/" + VodFixture.ACCOUNT_DENIED,
+                prefs.getString("accountRetryUrl", ""));
+        verifyNothingSaved();
+    }
+
     public void testGrantRevokedBetweenPartsDiscardsPartialFile() throws Exception {
         share(VodFixture.REVOKED);
         awaitFinished(VodFixture.REVOKED);

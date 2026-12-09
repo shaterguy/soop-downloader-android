@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
 final class VodDownloads {
     static final String ENDPOINT = "https://vod.sooplive.com/api/chk_download_auth.php";
     private static final Pattern HEIGHT = Pattern.compile("(\\d{3,4})p", Pattern.CASE_INSENSITIVE);
+    private static final String CHECK_PERMISSION = "권한 확인";
+    private static final String CHECK_PC_MENU =
+            "같은 계정으로 PC의 SOOP 플레이어에서 이 영상의 더보기(⋯)에 다운로드가 있는지 확인해 주세요.";
 
     interface Api {
         JSONObject post(String form) throws Exception;
@@ -40,7 +43,7 @@ final class VodDownloads {
 
     static List<Part> list(String id, Api api) throws Exception {
         JSONObject auth = api.post("szWork=CHK&nTitleNo=" + id);
-        checkResult(auth, "권한 확인");
+        checkResult(auth, CHECK_PERMISSION);
         Object down = auth.opt("DOWN");
         if (Boolean.FALSE.equals(down) || numericValue(down, 0))
             throw new Engine.VodPermissionException("현재 계정에는 이 VOD의 다운로드 권한이 없습니다. 방송자에게 권한을 요청하거나 권한이 있는 계정으로 로그인해 주세요.");
@@ -94,13 +97,34 @@ final class VodDownloads {
     private static void checkResult(JSONObject reply, String stage) throws IOException {
         Object result = reply.opt("RESULT");
         if (!reply.has("RESULT") || numericValue(result, 1)) return;
-        if (numericValue(result, -1) && ("비로그인".equals(reply.optString("MSG"))
-                || ("권한 확인".equals(stage) && !reply.has("MSG")))) {
-            throw new Engine.VodPermissionException("SOOP 로그인이 필요합니다. 이 VOD를 다운로드할 수 있는 계정으로 로그인해 주세요.");
-        }
         String code = String.valueOf(result);
-        String detail = code.matches("-?[0-9]{1,9}") ? " (응답 코드 " + code + ")" : "";
-        throw new IOException("SOOP에서 " + stage + " 요청을 처리하지 못했습니다" + detail + ". 다시 시도해 주세요.");
+        String heading = "SOOP " + stage + " 실패"
+                + (code.matches("-?[0-9]{1,9}") ? " (응답 코드 " + code + ")" : "");
+        String reason = serverReason(reply.opt("MSG"));
+        String detail = reason.isEmpty() ? heading : heading + "\n" + reason;
+        if (reason.matches("(비로그인|로그인이 필요합니다|로그인 후 이용해 주세요)[.!]?")
+                || (numericValue(result, -1) && CHECK_PERMISSION.equals(stage) && !reply.has("MSG"))) {
+            throw new Engine.VodPermissionException(detail + "\nSOOP 로그인이 필요합니다. 다운로드 권한이 있는 계정으로 로그인해 주세요.");
+        }
+        if (reason.matches(".*다운로드\\s*권한이?\\s*(없습니다|없는 (사용자|계정)입니다)[.!]?")
+                || (CHECK_PERMISSION.equals(stage) && reason.matches("권한이 없습니다[.!]?"))) {
+            throw new Engine.VodPermissionException(detail + "\n방송자에게 다운로드 권한을 요청하거나 권한이 있는 계정으로 로그인해 주세요.");
+        }
+        if (CHECK_PERMISSION.equals(stage)) detail += "\n" + CHECK_PC_MENU;
+        throw new IOException(detail);
+    }
+
+    // MSG is server-controlled. Only display short prose, never the response body or a signed URL.
+    private static String serverReason(Object value) {
+        if (!(value instanceof String)) return "";
+        String text = ((String) value).trim();
+        if (text.length() > 400) return "";
+        text = text.replaceAll("(?i)<br\\s*/?>", " ")
+                .replaceAll("(?i)(?:https?://|www\\.)\\S+", "").replaceAll("\\s+", " ").trim();
+        if (!text.matches("[\\p{L}\\p{M}\\p{N} ,.!?…·:()/'’‘“”\\[\\]\\-]+")
+                || text.matches("(?i).*\\b(?:bearer|cookie|token|password)\\b.*")
+                || text.matches(".*[A-Za-z0-9_\\-]{24,}.*")) return "";
+        return text;
     }
 
     private static String highestQuality(JSONArray levels) throws Exception {

@@ -13,7 +13,7 @@ import java.util.List;
 /** Test-process HTTPS responses for our own two-second video and its download grants. */
 final class VodFixture implements AutoCloseable {
     static final String ALLOWED = "900000000001", DENIED = "900000000002",
-            REVOKED = "900000000003", SLOW = "900000000004";
+            REVOKED = "900000000003", SLOW = "900000000004", ACCOUNT_DENIED = "900000000005";
     private static final String API = "https://vod.sooplive.com/api/chk_download_auth.php";
     private static final String MEDIA = "vod-fixture.sooplive.com";
     private static final String CATCH_API = "https://api.m.sooplive.com/station/video/a/catchview";
@@ -112,6 +112,7 @@ final class VodFixture implements AutoCloseable {
             String json;
             if ("CHK".equals(work)) {
                 json = DENIED.equals(id) && !grantAfterLogin ? "{\"RESULT\":1,\"DOWN\":0}" : "{\"RESULT\":1,\"DOWN\":1}";
+                if (ACCOUNT_DENIED.equals(id)) json = "{\"RESULT\":-2,\"MSG\":\"다운로드 권한이 없습니다.\"}";
             } else if ("LIST".equals(work)) {
                 json = "{\"FILE_LIST\":[" + part(2) + "," + part(1) + "]}";
             } else if ("DOWN_URL".equals(work)) {

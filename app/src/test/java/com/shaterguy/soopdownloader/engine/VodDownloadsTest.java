@@ -32,6 +32,30 @@ public class VodDownloadsTest {
         }));
     }
 
+    @Test public void sameFailureCodeReportsDifferentReasonsWithoutRequestingFiles() {
+        IOException denied = rejectedGrant("{RESULT:-2,MSG:'다운로드 권한이 없습니다.',DOWN:1}");
+        assertTrue(denied instanceof Engine.VodPermissionException);
+        assertTrue(denied.getMessage().contains("다운로드 권한이 없습니다."));
+        assertTrue(denied.getMessage().contains("응답 코드 -2"));
+        assertTrue(rejectedGrant("{RESULT:-2,MSG:'비로그인'}") instanceof Engine.VodPermissionException);
+
+        IOException unavailable = rejectedGrant("{RESULT:-2,MSG:'영상 정보를 찾을 수 없습니다.'}");
+        assertFalse(unavailable instanceof Engine.VodPermissionException);
+        assertTrue(unavailable.getMessage().contains("영상 정보를 찾을 수 없습니다."));
+        assertTrue(unavailable.getMessage().contains("PC의 SOOP 플레이어"));
+        assertTrue(rejectedGrant("{RESULT:-2,MSG:'권한이 없습니다.'}") instanceof Engine.VodPermissionException);
+        IOException link = rejectedGrant("{RESULT:-2,MSG:'영상 확인 필요<br>https://example.test/private'}");
+        assertTrue(link.getMessage().contains("영상 확인 필요"));
+        assertFalse(link.getMessage().contains("private"));
+        for (String body : new String[]{"{RESULT:-2}", "{RESULT:-2,MSG:null}",
+                "{RESULT:-2,MSG:{id:'private'}}", "{RESULT:-2,MSG:'https://example.test/private'}"}) {
+            IOException ambiguous = rejectedGrant(body);
+            assertFalse(ambiguous instanceof Engine.VodPermissionException);
+            assertTrue(ambiguous.getMessage().contains("PC의 SOOP 플레이어"));
+            assertFalse(ambiguous.getMessage().contains("private"));
+        }
+    }
+
     @Test public void acceptsTheOfficialPlayersNumericGrantAcrossJsonTypes() throws Exception {
         for (String grant : new String[]{"1", "'1'", "'1.0'", "true"}) {
             List<VodDownloads.Part> parts = VodDownloads.list("42", form -> {
