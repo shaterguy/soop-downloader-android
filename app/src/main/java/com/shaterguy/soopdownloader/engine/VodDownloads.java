@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.util.ArrayList;
@@ -39,16 +40,17 @@ final class VodDownloads {
 
     static List<Part> list(String id, Api api) throws Exception {
         JSONObject auth = api.post("szWork=CHK&nTitleNo=" + id);
-        if (auth.optInt("RESULT") == -1) {
-            throw new Engine.VodPermissionException("앱의 ‘SOOP 계정’에서 다운로드 권한이 있는 계정으로 로그인한 뒤 다시 시도해 주세요.");
-        }
-        if (failed(auth) || !"1".equals(auth.optString("DOWN"))) {
-            throw new Engine.VodPermissionException("SOOP에서 이 VOD의 다운로드를 허용하지 않았습니다.");
-        }
+        checkResult(auth, "권한 확인");
+        Object down = auth.opt("DOWN");
+        if (Boolean.FALSE.equals(down) || numericValue(down, 0))
+            throw new Engine.VodPermissionException("현재 계정에는 이 VOD의 다운로드 권한이 없습니다. 방송자에게 권한을 요청하거나 권한이 있는 계정으로 로그인해 주세요.");
+        if (!(Boolean.TRUE.equals(down) || numericValue(down, 1)))
+            throw new IOException("SOOP 권한 응답에서 다운로드 허용 여부를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.");
 
         JSONObject response = api.post("szWork=LIST&nTitleNo=" + id + "&nSkipAdult=0");
+        checkResult(response, "파일 목록 조회");
         JSONArray files = response.optJSONArray("FILE_LIST");
-        if (failed(response) || files == null || files.length() == 0) {
+        if (files == null || files.length() == 0) {
             throw new IOException("SOOP에서 다운로드할 VOD 파일을 제공하지 않았습니다.");
         }
         TreeMap<Integer, Part> parts = new TreeMap<>();
@@ -71,16 +73,34 @@ final class VodDownloads {
                 + "&szFileLevel=" + URLEncoder.encode(part.quality, "UTF-8")
                 + "&szFileName=" + URLEncoder.encode(part.fileName, "UTF-8") + "&clipFrom=&clipTo=";
         JSONObject response = api.post(form);
+        checkResult(response, "다운로드 주소 발급");
         String url = response.optString("DOWN_URL");
-        if (failed(response) || url.isEmpty()) {
+        if (response.isNull("DOWN_URL") || url.isEmpty()) {
             throw new IOException("SOOP에서 선택한 원본 파일의 다운로드 주소를 발급하지 않았습니다.");
         }
         if (url.startsWith("/")) url = URI.create(ENDPOINT).resolve(url).toString();
         return MediaPlan.trusted(url).toString();
     }
 
-    private static boolean failed(JSONObject reply) {
-        return reply.has("RESULT") && !"1".equals(reply.optString("RESULT"));
+    private static boolean numericValue(Object value, int expected) {
+        if (!(value instanceof Number || value instanceof String)) return false;
+        try {
+            return new BigDecimal(value.toString().trim()).compareTo(BigDecimal.valueOf(expected)) == 0;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    private static void checkResult(JSONObject reply, String stage) throws IOException {
+        Object result = reply.opt("RESULT");
+        if (!reply.has("RESULT") || numericValue(result, 1)) return;
+        if (numericValue(result, -1) && ("비로그인".equals(reply.optString("MSG"))
+                || ("권한 확인".equals(stage) && !reply.has("MSG")))) {
+            throw new Engine.VodPermissionException("SOOP 로그인이 필요합니다. 이 VOD를 다운로드할 수 있는 계정으로 로그인해 주세요.");
+        }
+        String code = String.valueOf(result);
+        String detail = code.matches("-?[0-9]{1,9}") ? " (응답 코드 " + code + ")" : "";
+        throw new IOException("SOOP에서 " + stage + " 요청을 처리하지 못했습니다" + detail + ". 다시 시도해 주세요.");
     }
 
     private static String highestQuality(JSONArray levels) throws Exception {

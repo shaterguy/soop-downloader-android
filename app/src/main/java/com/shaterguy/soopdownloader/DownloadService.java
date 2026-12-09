@@ -111,6 +111,7 @@ public final class DownloadService extends Service {
     private void runDownload(DownloadQueue.Job job){
         String url=job.url;
         Uri output=null; File file=null; boolean published=false;
+        boolean accountFailure=false;
         try {
             File dir=new File(getCacheDir(),"download"); if(!dir.isDirectory()&&!dir.mkdirs()&&!dir.isDirectory())throw new IOException("임시 저장 공간을 만들지 못했습니다.");
             file=new File(dir,UUID.randomUUID()+".mp4");
@@ -147,7 +148,8 @@ public final class DownloadService extends Service {
             }
             status(job,"저장 완료 · "+quality,100);
         }catch(Exception e){
-            if (!job.cancelled && e instanceof Engine.VodPermissionException) main.post(() -> toast(e.getMessage()));
+            accountFailure=e instanceof Engine.VodPermissionException;
+            if (!job.cancelled && accountFailure) main.post(() -> toast(e.getMessage()));
             String message=job.cancelled?"다운로드를 취소했습니다.":e.getMessage();
             if(message==null||message.trim().isEmpty())message="다운로드하지 못했습니다. 네트워크와 영상 주소를 확인해 주세요.";
             // Avoid recording CDN tokens, cookies or signed URLs in UI/history.
@@ -157,7 +159,18 @@ public final class DownloadService extends Service {
             if(output!=null&&!published)try{getContentResolver().delete(output,null,null);}catch(Exception ignored){}
             try{journal(job,null);}catch(Exception ignored){}
             if(file!=null)file.delete();
-            main.post(()->{if(destroyed)return;lastResult=job.phase;queue.finish(job);getSystemService(NotificationManager.class).cancel(job.id,NOTICE+1);pump();});
+            boolean needsAccount=accountFailure;
+            main.post(()->{
+                if(destroyed)return;
+                lastResult=job.phase;
+                if (needsAccount && !job.cancelled)
+                    prefs().edit().putString("accountRetryUrl",job.url).apply();
+                else if (job.url.equals(prefs().getString("accountRetryUrl","")))
+                    prefs().edit().remove("accountRetryUrl").apply();
+                queue.finish(job);
+                getSystemService(NotificationManager.class).cancel(job.id,NOTICE+1);
+                pump();
+            });
         }
     }
     private void status(DownloadQueue.Job job,String text,int percent){

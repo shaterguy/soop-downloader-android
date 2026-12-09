@@ -181,7 +181,8 @@ public final class Engine {
             int status=c.getResponseCode();
             if(downloadApi && (status==401 || status==403)){
                 c.disconnect();
-                throw new VodPermissionException("앱의 ‘SOOP 계정’에서 이 VOD의 다운로드 권한을 확인해 주세요.");
+                if (status == 401) throw new VodPermissionException("SOOP 로그인이 필요합니다 (HTTP 401). 다운로드 권한이 있는 계정으로 로그인해 주세요.");
+                throw new VodPermissionException("SOOP가 다운로드 요청을 거절했습니다 (HTTP 403). 현재 계정의 다운로드 권한을 확인해 주세요.");
             }
             if(status>=300&&status<400){String location=c.getHeaderField("Location");c.disconnect();if(downloadApi)throw new IOException("SOOP 다운로드 권한 서버의 응답을 확인할 수 없습니다.");if(location==null)throw new IOException("잘못된 서버 이동 응답입니다.");uri=MediaPlan.trusted(uri.resolve(location).toString());continue;}
             if(status<200||status>=300){c.disconnect();throw new IOException("영상 서버 응답 오류 (HTTP "+status+"). 낮은 화질로 변경하지 않았습니다.");}

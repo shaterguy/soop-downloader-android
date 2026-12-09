@@ -17,6 +17,7 @@ import java.util.Locale;
 
 /** User-initiated, first-party login. The web page owns all credential entry. */
 public final class SoopLoginActivity extends Activity {
+    static final String RETRY_URL = "retryVodUrl";
     private static final String RETURN_URL = "https://vod.sooplive.com/";
     private WebView browser;
 
@@ -63,6 +64,8 @@ public final class SoopLoginActivity extends Activity {
                 }
                 if (request.isForMainFrame() && RETURN_URL.equals(uri.toString())) {
                     CookieManager.getInstance().flush();
+                    setResult(RESULT_OK, new android.content.Intent()
+                            .putExtra(RETRY_URL, getIntent().getStringExtra(RETRY_URL)));
                     finish();
                     return true;
                 }

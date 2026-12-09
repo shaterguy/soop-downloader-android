@@ -4,7 +4,7 @@ SOOP에서 다운로드를 허용한 VOD·다시보기와 개별 캐치·캐치�
 
 ## 사용
 
-1. VOD를 처음 저장할 때 로그인이 필요하면 앱의 **SOOP 계정 → 로그인**에서 해당 영상의 다운로드 권한이 있는 SOOP 계정으로 로그인합니다. 같은 메뉴에서 앱의 로그인 정보를 지울 수 있습니다.
+1. VOD 저장에 로그인이 필요하면 **로그인 후 이 영상 다시 시도**를 누릅니다. 로그인을 마치면 앱이 실패한 영상의 권한을 다시 확인하고, 허용된 경우 저장합니다. 방송자가 권한을 부여해야 하는 영상은 해당 계정으로 로그인해야 합니다. **SOOP 계정** 메뉴에서 로그인하거나 로그인 정보를 지울 수도 있습니다.
 2. SOOP의 공유 메뉴에서 **SOOP Downloader**를 선택하거나 앱에서 주소를 붙여 넣고 **다운로드**를 누릅니다. `vod.sooplive.com/player/영상번호`와 `m.sooplive.co.kr/video/영상번호` 형식 및 두 도메인의 `.com`·`.co.kr` 주소를 지원합니다. 공유하면 백그라운드에서 다운로드가 시작됩니다.
 3. 완료한 MP4는 **Movies/SOOP Downloader**, 갤러리, 앱의 저장 기록에서 확인합니다. 권한이 없거나 저장에 실패한 경우 앱 화면에 사유가 표시됩니다.
 
@@ -35,7 +35,7 @@ SOOP에서 다운로드를 허용한 VOD·다시보기와 개별 캐치·캐치�
 
 모든 완료된 업데이트는 정식 릴리즈로 제공합니다. 고정 패키지와 동일 영구 서명을 유지하고 `versionName`·`versionCode`를 증가시킵니다. 최초 서명 설정은 [RELEASE_SETUP.md](RELEASE_SETUP.md), 이후 작업 규칙은 [AGENTS.md](AGENTS.md)를 따릅니다.
 
-정식 버전 **1.4.0**을 기존 정식 앱 위에 설치할 수 있습니다. [APK 다운로드](https://github.com/shaterguy/soop-downloader-android/releases/download/v1.4.0/soop-downloader-android-v1.4.0.apk) · [릴리즈](https://github.com/shaterguy/soop-downloader-android/releases/tag/v1.4.0)
+정식 버전 **1.4.1**을 기존 정식 앱 위에 설치할 수 있습니다. [APK 다운로드](https://github.com/shaterguy/soop-downloader-android/releases/download/v1.4.1/soop-downloader-android-v1.4.1.apk) · [릴리즈](https://github.com/shaterguy/soop-downloader-android/releases/tag/v1.4.1)
 
 영구 RSA4096 서명키는 CI에서 생성했고, 암호화 키와 공개 인증서를 `signing/`에 보관합니다. 서명 암호는 저장소 Actions Secret에 유지합니다. 인증서 SHA256은 `9149386260014a262edd345f726dbc9443e434757a2ff1ab494424fbbf872cb4`입니다. 이후 업데이트도 동일 서명으로 설치 호환성을 유지합니다.
 

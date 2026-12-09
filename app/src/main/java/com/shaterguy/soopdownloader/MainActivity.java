@@ -22,6 +22,8 @@ public final class MainActivity extends Activity {
     private LinearLayout records;
     private LinearLayout jobsView;
     private Button concurrency;
+    private Button accountRetry;
+    private static final int RETRY_AFTER_LOGIN = 12;
     private String shownJobs="";
     private String shownHistory="";
 
@@ -79,6 +81,15 @@ public final class MainActivity extends Activity {
         account.setOnClickListener(v->manageAccount());
         LinearLayout state=card();add(root,state,14);
         phase=label("다운로드할 영상을 기다리고 있습니다.",14,INK,true);state.addView(phase);
+        accountRetry=button("로그인 후 이 영상 다시 시도",false);
+        add(state,accountRetry,10);
+        accountRetry.setVisibility(View.GONE);
+        accountRetry.setOnClickListener(v->{
+            String url=(String)v.getTag();
+            if(url!=null && !url.isEmpty())
+                startActivityForResult(new Intent(this,SoopLoginActivity.class)
+                        .putExtra(SoopLoginActivity.RETRY_URL,url),RETRY_AFTER_LOGIN);
+        });
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(8));pp.topMargin=dp(16);state.addView(progress,pp);
         queueLabel=label("",12,MUTED,false);add(state,queueLabel,8);
         concurrency=button("동시 다운로드 수 설정",false);add(state,concurrency,10);
@@ -97,6 +108,11 @@ public final class MainActivity extends Activity {
         concurrency.setText("동시 다운로드 수 · "+DownloadService.limit(this)+"개");
         boolean busy=prefs().getBoolean("busy",false);
         phase.setText(prefs().getString("phase","다운로드할 영상을 기다리고 있습니다."));
+        String retryUrl=prefs().getString("accountRetryUrl","");
+        accountRetry.setTag(retryUrl);
+        if(!retryUrl.isEmpty())
+            accountRetry.setText("로그인 후 이 영상 다시 시도 · " + Uri.parse(retryUrl).getLastPathSegment());
+        accountRetry.setVisibility(!busy && !retryUrl.isEmpty()?View.VISIBLE:View.GONE);
         int p=prefs().getInt("progress",0);progress.setIndeterminate(busy&&p==0);progress.setProgress(p);
         int queued=prefs().getInt("queued",0);queueLabel.setText(queued>0?"대기 중 "+queued+"개":busy?"앱을 나가도 알림에서 진행 상황을 확인할 수 있습니다.":"완료된 영상은 갤러리와 파일 앱에서도 열 수 있습니다.");
         String taskJson=prefs().getString("jobs","[]");
@@ -134,6 +150,13 @@ public final class MainActivity extends Activity {
                 renderStatus();dialog.dismiss();
             }catch(NumberFormatException e){count.setError("1 이상의 정수를 입력해 주세요.");}
         }));dialog.show();
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==RETRY_AFTER_LOGIN && resultCode==RESULT_OK && data!=null) {
+            String url=data.getStringExtra(SoopLoginActivity.RETRY_URL);
+            if(url!=null && !url.isEmpty()) start(url);
+        }
     }
     private void manageAccount() {
         new AlertDialog.Builder(this).setTitle("SOOP 계정")

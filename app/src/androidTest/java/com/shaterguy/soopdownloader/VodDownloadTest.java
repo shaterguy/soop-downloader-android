@@ -2,6 +2,7 @@ package com.shaterguy.soopdownloader;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.*;
 import android.database.Cursor;
 import android.media.MediaExtractor;
@@ -87,8 +88,56 @@ public final class VodDownloadTest extends InstrumentationTestCase {
         share(VodFixture.DENIED);
         awaitFinished(VodFixture.DENIED);
         assertEquals(Arrays.asList("CHK"), fixture.requests);
-        assertTrue(prefs.getString("phase", "").contains("허용하지 않았습니다"));
+        assertTrue(prefs.getString("phase", "").contains("다운로드 권한이 없습니다"));
         verifyNothingSaved();
+    }
+
+    public void testRetryAfterLoginChecksTheSameSharedVodAgain() throws Exception {
+        String url = "https://vod.sooplive.com/player/" + VodFixture.DENIED;
+        share(VodFixture.DENIED);
+        awaitFinished(VodFixture.DENIED);
+        assertEquals(url, prefs.getString("accountRetryUrl", ""));
+        share(VodFixture.ALLOWED);
+        awaitFinished(VodFixture.ALLOWED);
+        verifySaved(VodFixture.ALLOWED);
+        assertEquals(url, prefs.getString("accountRetryUrl", ""));
+        JSONArray history = new JSONArray(prefs.getString("history", "[]"));
+        context.getContentResolver().delete(Uri.parse(history.getJSONObject(0).getString("uri")), null, null);
+        assertTrue(prefs.edit().putString("history", "[]").commit());
+        fixture.requests.clear();
+        main = getInstrumentation().startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Instrumentation.ActivityMonitor login = new Instrumentation.ActivityMonitor() {
+            @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+                if (intent.getComponent() == null || !SoopLoginActivity.class.getName().equals(
+                        intent.getComponent().getClassName())) return null;
+                assertEquals(url, intent.getStringExtra(SoopLoginActivity.RETRY_URL));
+                fixture.grantAfterLogin = true;
+                return new Instrumentation.ActivityResult(Activity.RESULT_OK,
+                        new Intent().putExtra(SoopLoginActivity.RETRY_URL, url));
+            }
+        };
+        getInstrumentation().addMonitor(login);
+        try {
+            getInstrumentation().waitForIdleSync();
+            getInstrumentation().runOnMainSync(() -> {
+                View tree = main.getWindow().getDecorView();
+                find(tree, EditText.class, null).setText("https://vod.sooplive.com/player/" + VodFixture.ALLOWED);
+                Button retry = find(tree, Button.class, "로그인 후 이 영상 다시 시도 · " + VodFixture.DENIED);
+                assertEquals(View.VISIBLE, retry.getVisibility());
+                retry.performClick();
+            });
+            long deadline = SystemClock.elapsedRealtime() + 30000;
+            while ("[]".equals(prefs.getString("history", "[]")) && SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(100);
+            awaitFinished(VodFixture.DENIED);
+            verifySaved(VodFixture.DENIED);
+            assertEquals(Arrays.asList("CHK", "LIST", "DOWN_URL", "/" + VodFixture.DENIED + "/1.mp4",
+                    "DOWN_URL", "/" + VodFixture.DENIED + "/2.mp4"), fixture.requests);
+            assertEquals("", prefs.getString("accountRetryUrl", ""));
+        } finally {
+            getInstrumentation().removeMonitor(login);
+        }
     }
 
     public void testGrantRevokedBetweenPartsDiscardsPartialFile() throws Exception {

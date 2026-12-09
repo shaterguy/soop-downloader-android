@@ -10,6 +10,38 @@ import static org.junit.Assert.*;
 public class VodDownloadsTest {
     private static final String AUTH = "{\"RESULT\":1,\"DOWN\":\"1\"}";
 
+    @Test public void distinguishesMissingPermissionFromDenialAndExpiredLogin() {
+        for (String body : new String[]{"{}", "{DOWN:null}", "{DOWN:'unknown'}", "{DOWN:[1]}",
+                "{DOWN:0.5}", "{RESULT:0,DOWN:1}", "{RESULT:-2,DOWN:0}"}) {
+            IOException error = rejectedGrant(body);
+            assertFalse(error instanceof Engine.VodPermissionException);
+        }
+        for (String body : new String[]{"{RESULT:1,DOWN:0}", "{DOWN:false}"}) {
+            IOException error = rejectedGrant(body);
+            assertTrue(error instanceof Engine.VodPermissionException);
+            assertTrue(error.getMessage().contains("다운로드 권한이 없습니다"));
+        }
+        assertTrue(rejectedGrant("{RESULT:-1,MSG:'비로그인'}").getMessage().contains("로그인이 필요"));
+        assertTrue(rejectedGrant("{RESULT:-7}").getMessage().contains("응답 코드 -7"));
+    }
+
+    private IOException rejectedGrant(String body) {
+        return assertThrows(IOException.class, () -> VodDownloads.list("42", form -> {
+            assertEquals("szWork=CHK&nTitleNo=42", form);
+            return new JSONObject(body);
+        }));
+    }
+
+    @Test public void acceptsTheOfficialPlayersNumericGrantAcrossJsonTypes() throws Exception {
+        for (String grant : new String[]{"1", "'1'", "'1.0'", "true"}) {
+            List<VodDownloads.Part> parts = VodDownloads.list("42", form -> {
+                if (form.startsWith("szWork=CHK")) return new JSONObject("{DOWN:" + grant + "}");
+                return new JSONObject("{FILE_LIST:[{file_order:1,file_name:'item',file_low:[{name:'original'}]}]}");
+            });
+            assertEquals(1, parts.size());
+        }
+    }
+
     @Test public void aPlaybackFileOrAnErrorDoesNotGrantDownloadPermission() {
         for (String body : new String[]{"{}", "{\"files\":[{}]}", "{\"RESULT\":1,\"DOWN\":0}",
                 "{\"RESULT\":0,\"DOWN\":1}", "{\"RESULT\":-2,\"DOWN\":1}", "{\"RESULT\":-1}"}) {

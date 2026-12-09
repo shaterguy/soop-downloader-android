@@ -23,6 +23,7 @@ final class VodFixture implements AutoCloseable {
     private static boolean installed;
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     volatile boolean apiSawTestCookie, mediaSawCookie;
+    volatile boolean grantAfterLogin;
     private final byte[] video, catchVideo;
 
     VodFixture(Context testContext) throws IOException {
@@ -110,7 +111,7 @@ final class VodFixture implements AutoCloseable {
             requests.add(work);
             String json;
             if ("CHK".equals(work)) {
-                json = DENIED.equals(id) ? "{\"RESULT\":1,\"DOWN\":0}" : "{\"RESULT\":1,\"DOWN\":1}";
+                json = DENIED.equals(id) && !grantAfterLogin ? "{\"RESULT\":1,\"DOWN\":0}" : "{\"RESULT\":1,\"DOWN\":1}";
             } else if ("LIST".equals(work)) {
                 json = "{\"FILE_LIST\":[" + part(2) + "," + part(1) + "]}";
             } else if ("DOWN_URL".equals(work)) {
