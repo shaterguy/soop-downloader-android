@@ -6,6 +6,7 @@ import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.webkit.CookieManager;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.*;
@@ -30,7 +31,12 @@ public final class Engine {
         MediaPlan.Input in=MediaPlan.parseInput(input);
         Engine engine=new Engine(listener,in.url);
         if(in.catchStory){in=engine.resolveCatchStory(in);engine=new Engine(listener,in.url);}
-        return in.catchVideo ? engine.downloadCatch(in,target) : engine.downloadVod(in,target);
+        try {
+            return in.catchVideo ? engine.downloadCatch(in,target) : engine.downloadVod(in,target);
+        } catch (JSONException malformed) {
+            // JSON parser errors can include the authenticated response body in the exception message.
+            throw new IOException("SOOP 영상 정보의 형식을 확인할 수 없습니다.");
+        }
     }
     public static String normalizeInput(String input) throws IOException { return MediaPlan.parseInput(input).url; }
     private MediaPlan.Input resolveCatchStory(MediaPlan.Input story) throws Exception {
@@ -196,7 +202,8 @@ public final class Engine {
     private void copy(String url,OutputStream out,long offset,long length,String phase) throws Exception {
         HttpURLConnection c=open(url,null,offset,length);
         long received=0,declared=c.getContentLengthLong();
-        try(InputStream in=new BufferedInputStream(c.getInputStream())) {
+        // Read each network chunk directly so a trickling response cannot buffer past cancellation.
+        try(InputStream in=c.getInputStream()) {
             byte[] buffer=new byte[131072];int n;int lastPercent=-1;
             while((n=in.read(buffer))!=-1){
                 check();out.write(buffer,0,n);received+=n;
