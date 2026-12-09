@@ -34,7 +34,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify live share download on Android 15
+      - name: Verify share, paste and media storage on Android 15 with owned test videos
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -43,7 +43,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
-            ./gradlew --no-daemon connectedDebugAndroidTest
+            ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.ownedCatchFixture=true
             mkdir -p app/build/reports/androidTests/screenshots
             adb pull /sdcard/Pictures/SOOP-Test/soop-ui.png app/build/reports/androidTests/screenshots/soop-ui.png
       - name: Preserve emulator test results

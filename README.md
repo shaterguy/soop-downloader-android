@@ -35,8 +35,8 @@ SOOP에서 다운로드를 허용한 VOD·다시보기와 개별 캐치·캐치�
 
 모든 완료된 업데이트는 정식 릴리즈로 제공합니다. 고정 패키지와 동일 영구 서명을 유지하고 `versionName`·`versionCode`를 증가시킵니다. 최초 서명 설정은 [RELEASE_SETUP.md](RELEASE_SETUP.md), 이후 작업 규칙은 [AGENTS.md](AGENTS.md)를 따릅니다.
 
-정식 버전 **1.3.0**: [APK 다운로드](https://github.com/shaterguy/soop-downloader-android/releases/download/v1.3.0/soop-downloader-android-v1.3.0.apk) · [릴리즈](https://github.com/shaterguy/soop-downloader-android/releases/tag/v1.3.0).
+정식 버전 **1.4.0**을 기존 정식 앱 위에 설치할 수 있습니다. [APK 다운로드](https://github.com/shaterguy/soop-downloader-android/releases/download/v1.4.0/soop-downloader-android-v1.4.0.apk) · [릴리즈](https://github.com/shaterguy/soop-downloader-android/releases/tag/v1.4.0)
 
 영구 RSA4096 서명키는 CI에서 생성했고, 암호화 키와 공개 인증서를 `signing/`에 보관합니다. 서명 암호는 저장소 Actions Secret에 유지합니다. 인증서 SHA256은 `9149386260014a262edd345f726dbc9443e434757a2ff1ab494424fbbf872cb4`입니다. 이후 업데이트도 동일 서명으로 설치 호환성을 유지합니다.
 
-정식 릴리즈 파이프라인은 단위 테스트·lint·Android 15 실제 다운로드·APK v3 서명·인증서 지문·패키지와 직전 정식판 업데이트 계보를 검증합니다.
+정식 릴리즈 파이프라인은 단위 테스트와 lint를 실행하고, Android 15에서 자체 제작한 영상의 공유·붙여넣기·저장을 검사합니다. APK의 v3 서명, 인증서 지문, 패키지 ID와 버전 코드를 직전 정식판과 대조합니다.
