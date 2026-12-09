@@ -1,0 +1,74 @@
+package com.shaterguy.soopdownloader.engine;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import static org.junit.Assert.*;
+
+public class VodDownloadsTest {
+    private static final String AUTH = "{\"RESULT\":1,\"DOWN\":\"1\"}";
+
+    @Test public void aPlaybackFileOrAnErrorDoesNotGrantDownloadPermission() {
+        for (String body : new String[]{"{}", "{\"files\":[{}]}", "{\"RESULT\":1,\"DOWN\":0}",
+                "{\"RESULT\":0,\"DOWN\":1}", "{\"RESULT\":-2,\"DOWN\":1}", "{\"RESULT\":-1}"}) {
+            AtomicInteger calls = new AtomicInteger();
+            assertThrows(IOException.class, () -> VodDownloads.list("42", form -> {
+                assertEquals("szWork=CHK&nTitleNo=42", form);
+                calls.incrementAndGet();
+                return new JSONObject(body);
+            }));
+            assertEquals(1, calls.get());
+        }
+    }
+
+    @Test public void selectsOfferedLevelsAndEncodesTheExactOrderedFile() throws Exception {
+        String files = "{FILE_LIST:[{file_order:2,file_name:'B + &.mp4',file_duration:'00:01:35',"
+                + "file_low:[{name:'sd',label:'360p'},{name:'hd',label:'1080p'}]},"
+                + "{file_order:1,file_name:'first',file_low:[{name:'hd',label:'720p'},{name:'original'}]}]}";
+        List<VodDownloads.Part> parts = list(files);
+        assertEquals(2, parts.size());
+        assertEquals("original", parts.get(0).quality);
+        assertEquals(2, parts.get(1).order);
+        assertEquals("hd", parts.get(1).quality);
+        assertEquals(95000, parts.get(1).durationMs);
+        String url = "https://media.sooplive.com/one?token=fixture";
+        assertEquals(url, VodDownloads.mediaUrl("42", parts.get(1), form -> {
+            assertEquals("szWork=DOWN_URL&nTitleNo=42&nFileOrder=2&szFileLevel=hd&szFileName=B+%2B+%26.mp4&clipFrom=&clipTo=", form);
+            return new JSONObject().put("DOWN_URL", url);
+        }));
+        for (String reply : new String[]{"{}", "{RESULT:-1,DOWN_URL:'https://vod.sooplive.com/file'}",
+                "{DOWN_URL:'https://vod.sooplive.com.evil.test/private'}"}) {
+            assertThrows(IOException.class, () -> VodDownloads.mediaUrl("42", parts.get(0),
+                    form -> new JSONObject(reply)));
+        }
+    }
+
+    @Test public void refusesEmptyDuplicateAndUnusableParts() {
+        String part = "{file_order:1,file_name:'first',file_low:[{name:'original'}]}";
+        for (String files : new String[]{"{FILE_LIST:[]}", "{FILE_LIST:[" + part + "," + part + "]}",
+                "{FILE_LIST:[{file_order:1,file_name:'empty',file_low:[]}]}"}) {
+            assertThrows(IOException.class, () -> list(files));
+        }
+    }
+
+    @Test public void equalResolutionUsesFpsThenBitrateWithoutRequestingLowerFiles() throws Exception {
+        String files = "{FILE_LIST:[{file_order:1,file_name:'item',file_low:["
+                + "{name:'original',resolution:'1920x1080',fps:30,bitrate:'8000k'},"
+                + "{name:'middle',resolution:'1920x1080',fps:60,bitrate:'4000k'},"
+                + "{name:'best',resolution:'1920x1080',fps:60,bitrate:'6000k'}]}]}";
+        VodDownloads.Part part = list(files).get(0);
+        assertEquals("best", part.quality);
+        assertEquals("https://vod.sooplive.com/file.mp4", VodDownloads.mediaUrl("42", part,
+                form -> new JSONObject().put("DOWN_URL", "/file.mp4")));
+    }
+
+    private static List<VodDownloads.Part> list(String files) throws Exception {
+        return VodDownloads.list("42", form -> {
+            if (form.startsWith("szWork=CHK")) return new JSONObject(AUTH);
+            assertEquals("szWork=LIST&nTitleNo=42&nSkipAdult=0", form);
+            return new JSONObject(files);
+        });
+    }
+}

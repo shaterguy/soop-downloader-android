@@ -74,7 +74,9 @@ public final class MainActivity extends Activity {
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);add(card,row,12);
         Button paste=button("붙여넣기",false);row.addView(paste,new LinearLayout.LayoutParams(0,dp(52),1));paste.setOnClickListener(v->{ClipboardManager cb=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(cb.hasPrimaryClip()&&cb.getPrimaryClip().getItemCount()>0){input.setText(cb.getPrimaryClip().getItemAt(0).coerceToText(this));}else toast("복사한 주소가 없습니다.");});
         Button download=button("다운로드",true);LinearLayout.LayoutParams db=new LinearLayout.LayoutParams(0,dp(52),1);db.leftMargin=dp(10);row.addView(download,db);download.setOnClickListener(v->start(input.getText().toString()));
-        add(card,label("다시보기 · 캐치  /  Movies/SOOP Downloader에 저장",11,MUTED,false),12);
+        add(card,label("VOD · 다시보기 · 캐치  /  Movies/SOOP Downloader에 저장",11,MUTED,false),12);
+        Button account=button("SOOP 계정",false);add(card,account,10);
+        account.setOnClickListener(v->manageAccount());
         LinearLayout state=card();add(root,state,14);
         phase=label("다운로드할 영상을 기다리고 있습니다.",14,INK,true);state.addView(phase);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(GREEN));LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(8));pp.topMargin=dp(16);state.addView(progress,pp);
@@ -132,6 +134,20 @@ public final class MainActivity extends Activity {
                 renderStatus();dialog.dismiss();
             }catch(NumberFormatException e){count.setError("1 이상의 정수를 입력해 주세요.");}
         }));dialog.show();
+    }
+    private void manageAccount() {
+        new AlertDialog.Builder(this).setTitle("SOOP 계정")
+                .setMessage("VOD는 SOOP에서 다운로드를 허용한 계정으로 저장할 수 있습니다. 로그인한 뒤 영상 링크를 다시 공유하거나 붙여 넣어 주세요.")
+                .setPositiveButton("로그인", (dialog, which) -> startActivity(new Intent(this, SoopLoginActivity.class)))
+                .setNeutralButton("로그아웃", (dialog, which) -> {
+                    android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+                    cookies.removeAllCookies(removed -> {
+                        cookies.flush();
+                        android.webkit.WebStorage.getInstance().deleteAllData();
+                        toast("앱의 SOOP 로그인 정보를 지웠습니다.");
+                    });
+                })
+                .setNegativeButton("닫기", null).show();
     }
     private LinearLayout card(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(18),dp(18),dp(18),dp(18));l.setBackground(shape(Color.WHITE,18));return l;}
     private GradientDrawable shape(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}

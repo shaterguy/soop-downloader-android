@@ -22,9 +22,22 @@ import java.nio.ByteBuffer;
 import java.io.File;
 import java.io.OutputStream;
 
-/** Live acceptance gate: no fixture substitution or skip on network failure. */
+/** Live catch acceptance by default; an explicit offline run uses our own generated catch. */
 public final class ShareDownloadTest extends InstrumentationTestCase {
     private static final String EXAMPLE="https://vod.sooplive.com/player/206449237/catch";
+    private VodFixture fixture;
+
+    @Override protected void setUp() throws Exception {
+        super.setUp();
+        android.test.InstrumentationTestRunner runner = (android.test.InstrumentationTestRunner) getInstrumentation();
+        boolean localCatches = "true".equals(runner.getArguments().getString("ownedCatchFixture"));
+        fixture = new VodFixture(runner.getContext(), localCatches);
+    }
+
+    @Override protected void tearDown() throws Exception {
+        if (fixture != null) fixture.close();
+        super.tearDown();
+    }
 
     public void testBackgroundShareAndCancelOnlyActiveVideo() throws Exception {
         Context context=getInstrumentation().getTargetContext();
@@ -40,7 +53,7 @@ public final class ShareDownloadTest extends InstrumentationTestCase {
         try {
             // Cold share must start the foreground service without opening MainActivity.
             Instrumentation.ActivityMonitor mainMonitor=getInstrumentation().addMonitor(MainActivity.class.getName(),null,false);
-            context.startActivity(new Intent(share).putExtra(Intent.EXTRA_TEXT,"https://vod.sooplive.com/player/206420475"));
+            context.startActivity(new Intent(share).putExtra(Intent.EXTRA_TEXT,"https://vod.sooplive.com/player/" + VodFixture.SLOW));
             long ready=SystemClock.elapsedRealtime()+10000;
             while(prefs.getString("activeJobId","").isEmpty() && SystemClock.elapsedRealtime()<ready)SystemClock.sleep(50);
             String cancelledJob=prefs.getString("activeJobId","");
@@ -159,7 +172,7 @@ public final class ShareDownloadTest extends InstrumentationTestCase {
         Context c=getInstrumentation().getTargetContext();SharedPreferences p=c.getSharedPreferences(DownloadService.PREFS,0);
         assertFalse(DownloadService.alive);assertTrue(p.edit().clear().putInt(DownloadService.LIMIT,7).commit());
         if(Build.VERSION.SDK_INT>=33)getInstrumentation().getUiAutomation().grantRuntimePermission(c.getPackageName(),Manifest.permission.POST_NOTIFICATIONS);
-        String first="https://vod.sooplive.com/player/206420475";
+        String first="https://vod.sooplive.com/player/" + VodFixture.SLOW;
         try {
             c.startActivity(new Intent(c,ShareActivity.class).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,first).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             long until=SystemClock.elapsedRealtime()+10000;

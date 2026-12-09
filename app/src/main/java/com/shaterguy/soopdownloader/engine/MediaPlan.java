@@ -25,10 +25,13 @@ public final class MediaPlan {
             String raw=urls.group().replaceAll("[)\\]},.]+$", "");
             URI uri;
             try { uri=URI.create(raw); } catch(IllegalArgumentException e) { continue; }
-            if(!"vod.sooplive.com".equalsIgnoreCase(uri.getHost())) continue;
+            String host=uri.getHost();
+            boolean mobile="m.sooplive.com".equalsIgnoreCase(host)||"m.sooplive.co.kr".equalsIgnoreCase(host);
+            if(!mobile&&!"vod.sooplive.com".equalsIgnoreCase(host)&&!"vod.sooplive.co.kr".equalsIgnoreCase(host)) continue;
             if(!"https".equalsIgnoreCase(uri.getScheme()) || uri.getUserInfo()!=null || (uri.getPort()!=-1 && uri.getPort()!=443))
                 throw new IOException("HTTPS SOOP 영상 링크만 지원합니다.");
-            Matcher path=Pattern.compile("^/(?:player|PLAYER/STATION)/(\\d+)(/(?:catch|catchstory))?/?$").matcher(uri.getPath());
+            String prefix=mobile?"video":"(?:player|PLAYER/STATION)";
+            Matcher path=Pattern.compile("^/"+prefix+"/(\\d+)(/(?:catch|catchstory))?/?$").matcher(uri.getRawPath());
             if(!path.matches()) throw new IOException("캐치스토리·캐치 또는 일반 다시보기 링크를 입력해 주세요.");
             String suffix=path.group(2);boolean story="/catchstory".equals(suffix);
             Input next=new Input(path.group(1),"/catch".equals(suffix),story,story?uri.getRawQuery():null);

@@ -7,6 +7,18 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class MediaPlanTest {
+    @Test public void mobileAndKoreanVodLinksShareOneQueueIdentity() throws Exception {
+        String canonical = "https://vod.sooplive.com/player/123";
+        for (String url : new String[]{"https://m.sooplive.com/video/123?t=40",
+                "https://m.sooplive.co.kr/video/123", "https://vod.sooplive.co.kr/player/123?from=share",
+                "https://vod.sooplive.com/PLAYER/STATION/123/"}) {
+            assertEquals(canonical, MediaPlan.parseInput("다시보기 공유\n" + url).url);
+        }
+        for (String url : new String[]{"https://m.sooplive.com.example/video/123",
+                "https://evil.example@m.sooplive.co.kr/video/123", "https://m.sooplive.com:444/video/123"}) {
+            assertThrows(IOException.class, () -> MediaPlan.parseInput(url));
+        }
+    }
     @Test public void acceptsSoopShareTextAndStripsTracking() throws Exception {
         MediaPlan.Input input=MediaPlan.parseInput("우정잉\nhttps://vod.sooplive.com/player/206449237/catch?from=share\nSOOP에서 보기");
         assertEquals("206449237",input.id);assertTrue(input.catchVideo);assertEquals("https://vod.sooplive.com/player/206449237/catch",input.url);

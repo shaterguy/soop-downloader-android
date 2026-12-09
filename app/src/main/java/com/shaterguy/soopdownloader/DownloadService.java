@@ -147,6 +147,7 @@ public final class DownloadService extends Service {
             }
             status(job,"저장 완료 · "+quality,100);
         }catch(Exception e){
+            if (!job.cancelled && e instanceof Engine.VodPermissionException) main.post(() -> toast(e.getMessage()));
             String message=job.cancelled?"다운로드를 취소했습니다.":e.getMessage();
             if(message==null||message.trim().isEmpty())message="다운로드하지 못했습니다. 네트워크와 영상 주소를 확인해 주세요.";
             // Avoid recording CDN tokens, cookies or signed URLs in UI/history.

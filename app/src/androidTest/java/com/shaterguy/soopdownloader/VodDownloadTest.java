@@ -1,0 +1,195 @@
+package com.shaterguy.soopdownloader;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.*;
+import android.database.Cursor;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.test.InstrumentationTestCase;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.widget.Button;
+import android.widget.EditText;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.File;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+
+public final class VodDownloadTest extends InstrumentationTestCase {
+    private Context context;
+    private SharedPreferences prefs;
+    private VodFixture fixture;
+    private Activity main;
+
+    @Override protected void setUp() throws Exception {
+        super.setUp();
+        context = getInstrumentation().getTargetContext();
+        prefs = context.getSharedPreferences(DownloadService.PREFS, 0);
+        assertTrue(prefs.edit().clear().putInt(DownloadService.LIMIT, 1).commit());
+        fixture = new VodFixture(getInstrumentation().getContext());
+        if (Build.VERSION.SDK_INT >= 33) getInstrumentation().getUiAutomation()
+                .grantRuntimePermission(context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS);
+        getInstrumentation().runOnMainSync(() -> CookieManager.getInstance().setCookie(
+                "https://vod.sooplive.com/api/", "soop_vod_fixture=local; Path=/api/; Secure"));
+    }
+
+    @Override protected void tearDown() throws Exception {
+        try {
+            if (main != null) getInstrumentation().runOnMainSync(main::finish);
+            context.stopService(new Intent(context, DownloadService.class));
+            JSONArray history = new JSONArray(prefs.getString("history", "[]"));
+            for (int i = 0; i < history.length(); i++) {
+                context.getContentResolver().delete(Uri.parse(history.getJSONObject(i).getString("uri")), null, null);
+            }
+            getInstrumentation().runOnMainSync(() -> CookieManager.getInstance().setCookie(
+                    "https://vod.sooplive.com/api/", "soop_vod_fixture=; Path=/api/; Max-Age=0; Secure"));
+        } finally {
+            fixture.close();
+            super.tearDown();
+        }
+    }
+
+    public void testSharedMobileVodPublishesBothPartsWithAudio() throws Exception {
+        share(VodFixture.ALLOWED);
+        awaitFinished(VodFixture.ALLOWED);
+        verifySaved(VodFixture.ALLOWED);
+        assertEquals(Arrays.asList("CHK", "LIST", "DOWN_URL", "/" + VodFixture.ALLOWED + "/1.mp4",
+                "DOWN_URL", "/" + VodFixture.ALLOWED + "/2.mp4"), fixture.requests);
+        assertTrue("SOOP grant endpoint receives its scoped session", fixture.apiSawTestCookie);
+        assertFalse("Media origin must never receive login cookies", fixture.mediaSawCookie);
+    }
+
+    public void testClipboardPasteAndDownloadPublishesVod() throws Exception {
+        main = getInstrumentation().startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        long until = SystemClock.elapsedRealtime() + 15000;
+        while (!main.hasWindowFocus() && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50);
+        getInstrumentation().runOnMainSync(() -> {
+            main.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("SOOP",
+                    "https://vod.sooplive.co.kr/player/" + VodFixture.ALLOWED + "?from=share"));
+            View tree = main.getWindow().getDecorView();
+            find(tree, Button.class, "붙여넣기").performClick();
+            assertTrue(find(tree, EditText.class, null).getText().toString().contains(VodFixture.ALLOWED));
+            find(tree, Button.class, "다운로드").performClick();
+        });
+        awaitFinished(VodFixture.ALLOWED);
+        verifySaved(VodFixture.ALLOWED);
+    }
+
+    public void testDeniedShareNeverRequestsMedia() throws Exception {
+        share(VodFixture.DENIED);
+        awaitFinished(VodFixture.DENIED);
+        assertEquals(Arrays.asList("CHK"), fixture.requests);
+        assertTrue(prefs.getString("phase", "").contains("허용하지 않았습니다"));
+        verifyNothingSaved();
+    }
+
+    public void testGrantRevokedBetweenPartsDiscardsPartialFile() throws Exception {
+        share(VodFixture.REVOKED);
+        awaitFinished(VodFixture.REVOKED);
+        assertEquals(Arrays.asList("CHK", "LIST", "DOWN_URL", "/" + VodFixture.REVOKED + "/1.mp4", "DOWN_URL"),
+                fixture.requests);
+        verifyNothingSaved();
+    }
+
+    public void testCancelActiveVodStartsQueuedVod() throws Exception {
+        share(VodFixture.SLOW);
+        long deadline = SystemClock.elapsedRealtime() + 45000;
+        while (!fixture.requests.contains("/" + VodFixture.SLOW + "/1.mp4") && SystemClock.elapsedRealtime() < deadline)
+            SystemClock.sleep(50);
+        String first = prefs.getString("activeJobId", "");
+        assertFalse(first.isEmpty());
+        share(VodFixture.ALLOWED);
+        deadline = SystemClock.elapsedRealtime() + 15000;
+        while (prefs.getInt("queued", 0) != 1 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50);
+        assertEquals(1, prefs.getInt("queued", 0));
+        context.startService(new Intent(context, DownloadService.class).setAction(DownloadService.CANCEL)
+                .putExtra("jobId", first));
+        awaitFinished(VodFixture.ALLOWED);
+        verifySaved(VodFixture.ALLOWED);
+    }
+
+    private void share(String id) {
+        Intent share = new Intent(Intent.ACTION_SEND).setPackage(context.getPackageName()).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "SOOP VOD 공유\nhttps://m.sooplive.co.kr/video/" + id + "?source=test")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        assertEquals(ShareActivity.class.getName(), context.getPackageManager().resolveActivity(share, 0).activityInfo.name);
+        context.startActivity(share);
+    }
+
+    private void awaitFinished(String id) {
+        long deadline = SystemClock.elapsedRealtime() + 120000;
+        String canonical = "https://vod.sooplive.com/player/" + id;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (canonical.equals(prefs.getString("lastUrl", "")) && !DownloadService.alive
+                    && !prefs.getBoolean("busy", false)) return;
+            SystemClock.sleep(100);
+        }
+        fail("Download did not finish: " + prefs.getString("phase", "") + " " + fixture.requests);
+    }
+
+    private void verifySaved(String id) throws Exception {
+        JSONArray history = new JSONArray(prefs.getString("history", "[]"));
+        assertEquals(prefs.getString("phase", ""), 1, history.length());
+        JSONObject entry = history.getJSONObject(0);
+        assertEquals("https://vod.sooplive.com/player/" + id, entry.getString("url"));
+        Uri uri = Uri.parse(entry.getString("uri"));
+        try (Cursor c = context.getContentResolver().query(uri, new String[]{"is_pending", "_size", "relative_path"},
+                null, null, null)) {
+            assertNotNull(c); assertTrue(c.moveToFirst());
+            assertEquals(0, c.getInt(0));
+            assertEquals(entry.getLong("bytes"), c.getLong(1));
+            assertEquals("Movies/SOOP Downloader/", c.getString(2));
+        }
+        MediaExtractor media = new MediaExtractor();
+        try {
+            media.setDataSource(context, uri, null);
+            assertEquals(2, media.getTrackCount());
+            boolean audio = false, video = false;
+            for (int i = 0; i < media.getTrackCount(); i++) {
+                MediaFormat format = media.getTrackFormat(i);
+                if (format.getString(MediaFormat.KEY_MIME).startsWith("video/")) {
+                    assertEquals(320, format.getInteger(MediaFormat.KEY_WIDTH));
+                    assertEquals(180, format.getInteger(MediaFormat.KEY_HEIGHT));
+                    video = true;
+                } else if (format.getString(MediaFormat.KEY_MIME).startsWith("audio/")) audio = true;
+                long duration = format.getLong(MediaFormat.KEY_DURATION);
+                assertTrue("Both two-second parts are present", duration > 3800000 && duration < 4500000);
+                media.selectTrack(i);
+                assertTrue(media.readSampleData(ByteBuffer.allocate(32768), 0) > 0);
+                media.unselectTrack(i);
+            }
+            assertTrue(video && audio);
+        } finally { media.release(); }
+    }
+
+    private void verifyNothingSaved() throws Exception {
+        assertEquals(0, new JSONArray(prefs.getString("history", "[]")).length());
+        assertEquals("{}", prefs.getString("pendingUris", "{}"));
+        File[] temporary = new File(context.getCacheDir(), "download").listFiles();
+        assertTrue(temporary == null || temporary.length == 0);
+        try (Cursor c = context.getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                new String[]{"_id"}, "_display_name LIKE ?", new String[]{"테스트 VOD%"}, null)) {
+            assertNotNull(c); assertEquals(0, c.getCount());
+        }
+    }
+
+    private static <T extends View> T find(View root, Class<T> type, String title) {
+        if (type.isInstance(root) && (title == null || title.contentEquals(((Button) root).getText()))) return type.cast(root);
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                T match = find(group.getChildAt(i), type, title);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+}
