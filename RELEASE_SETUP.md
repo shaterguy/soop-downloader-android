@@ -12,8 +12,30 @@ Subsequent releases decrypt the same keystore. Missing or wrong secret, missing 
 
 The encrypted key in Git and secret/passphrase backup together preserve recovery. Losing the passphrase makes the encrypted backup unusable. Existing APK signatures and the pinned certificate fingerprint protect the update lineage.
 
-## CI verification
+## Local verification and remote signing
 
-The Gradle wrapper is executable. `testDebugUnitTest`, `lintRelease`, `assembleRelease`, and `assembleDebugAndroidTest` run before the Android 15 emulator verifies a real shared catch download. Gradle outputs `app/build/outputs/apk/release/app-release-unsigned.apk`; signing occurs after build. Build Tools expose aapt, zipalign, and apksigner. Public Actions above should be pinned to reviewed commit SHAs before final integration if project policy requires it.
+Normal updates use `Sign verified local APK` (`.github/workflows/sign-prebuilt.yml`). Build and test the exact candidate locally with the checked-in Gradle wrapper. Run `testDebugUnitTest`, `lintRelease`, `assembleRelease`, and `assembleDebugAndroidTest` as applicable. Runtime checks run on an available local Android runtime; unavailable device checks are reported separately. The signing workflow never rebuilds the APK or starts an emulator.
 
-Current connector provides contents/commit/tree/ref mutation, PR operations, workflow and artifact reads, and failed-job rerun. It explicitly excludes secrets API and exposes no native workflow dispatch. These are actual initial credential/trigger integration requirements, not reasons to skip producing app code and build configuration.
+Preserve the verified unsigned APK at `.ci/prebuilt/unsigned.apk` and its `.ci/prebuilt/build-input.json` in a task-specific `build-input/...` Git ref. The input commit must be a direct child of the canonical source commit, and the manifest must contain:
+
+```json
+{
+  "schema": "soop-prebuilt-v1",
+  "source_sha": "<40-character canonical source commit>",
+  "source_tree": "<40-character canonical source tree>",
+  "unsigned_sha256": "<64-character unsigned APK SHA-256>",
+  "package": "com.shaterguy.soopdownloader",
+  "version": "<X.Y.Z>",
+  "version_code": 8,
+  "certificate_sha256": "9149386260014a262edd345f726dbc9443e434757a2ff1ab494424fbbf872cb4"
+}
+```
+
+Use the actual version code of the candidate. Never copy signed APKs into this input path. Dispatch `sign-prebuilt.yml` on `main` with the immutable `input_commit` and full `unsigned_sha256`, after verifying the candidate and reading back the canonical source SHA. The owner `shaterguy` is the allowed dispatch and rerun actor; the workflow is restricted to this repository and `main`. Inputs enter shell scripts only through environment variables and are validated before use.
+
+The runner checks input source commit/tree, APK digest and unsigned status, package and version, the fixed certificate, increasing stable version/code, and absence of an existing release/tag. It restores the existing encrypted signing key only in runner temporary storage, signs the same local build, verifies the output, publishes the signed APK, and downloads it again to compare its bytes. `build-identity.txt` records source/tree, input commit, unsigned and signed SHA-256, version/package/certificate, and signing run/attempt. Plaintext signing material is removed in an always-run cleanup step.
+
+The older `Stable Android release` workflow remains a documented emergency full-build path. Its emulator execution is not the normal update path; use it only when the current request explicitly requires that remote runtime. Do not trigger it with a marker commit during normal locally verified releases.
+
+The GitHub connector supports source/ref operations and workflow reads. The authorized Termux GitHub CLI provides native file upload and workflow dispatch when needed; use it through DriveWorker. Missing credentials or signing prerequisites must be resolved in the existing authorized connection, without exporting production keys or creating a new signing identity.
+

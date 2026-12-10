@@ -1,0 +1,123 @@
+name: Sign verified local APK
+on:
+  workflow_dispatch:
+    inputs:
+      input_commit:
+        description: Immutable build-input commit in this repository
+        required: true
+        type: string
+      unsigned_sha256:
+        description: SHA-256 of the verified local unsigned APK
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: soop-stable-release
+  cancel-in-progress: false
+jobs:
+  sign-and-publish:
+    if: github.repository == 'shaterguy/soop-downloader-android' && github.ref == 'refs/heads/main' && github.actor == 'shaterguy' && github.triggering_actor == 'shaterguy'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_COMMIT: ${{ inputs.input_commit }}
+      UNSIGNED_SHA256: ${{ inputs.unsigned_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+      - name: Retrieve immutable local build input
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$UNSIGNED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          STAGE="$RUNNER_TEMP/soop-prebuilt"
+          mkdir -p "$STAGE"
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$INPUT_COMMIT" > "$STAGE/input-commit.json"
+          gh api "repos/$GITHUB_REPOSITORY/contents/.ci/prebuilt/build-input.json?ref=$INPUT_COMMIT" --jq .content | base64 --decode > "$STAGE/build-input.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.ci/prebuilt/unsigned.apk?ref=$INPUT_COMMIT" > "$STAGE/unsigned.apk"
+          test -s "$STAGE/unsigned.apk"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          echo "BT=$BT" >> "$GITHUB_ENV"
+          "$BT/aapt" dump badging "$STAGE/unsigned.apk" > "$STAGE/package.txt"
+          python3 tools/verify-prebuilt.py
+          if "$BT/apksigner" verify "$STAGE/unsigned.apk" > "$STAGE/unsigned-signature.txt" 2>&1; then
+            echo 'Refusing an already signed input APK' >&2
+            exit 1
+          fi
+      - name: Verify unused version and previous stable lineage
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          jq -e --arg tag "v$VERSION" 'all(.[]; .tag_name != $tag)' "$RUNNER_TEMP/releases.json" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" > "$RUNNER_TEMP/tags.json"
+          jq -e --arg ref "refs/tags/v$VERSION" 'all(.[]; .ref != $ref)' "$RUNNER_TEMP/tags.json" >/dev/null
+          PREVIOUS="$(jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty' "$RUNNER_TEMP/releases.json")"
+          test -n "$PREVIOUS"
+          mkdir -p "$RUNNER_TEMP/previous"
+          gh release download "$PREVIOUS" --pattern '*.apk' --dir "$RUNNER_TEMP/previous"
+          mapfile -t OLD_APKS < <(find "$RUNNER_TEMP/previous" -name '*.apk')
+          test "${#OLD_APKS[@]}" = 1
+          "$BT/apksigner" verify --print-certs "${OLD_APKS[0]}" > "$RUNNER_TEMP/previous-cert.txt"
+          CERT="$(sed -n 's/^.* certificate SHA-256 digest: //p' "$RUNNER_TEMP/previous-cert.txt")"
+          test "$CERT" = "$(tr -d '\r\n ' < signing/certificate.sha256)"
+          "$BT/aapt" dump badging "${OLD_APKS[0]}" > "$RUNNER_TEMP/previous-package.txt"
+          OLD_CODE="$(sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/previous-package.txt")"
+          OLD_PACKAGE="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/previous-package.txt")"
+          OLD_VERSION="$(sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" "$RUNNER_TEMP/previous-package.txt")"
+          test "$PACKAGE_ID" = "$OLD_PACKAGE"
+          test "$VERSION_CODE" -gt "$OLD_CODE"
+          python3 - "$OLD_VERSION" "$VERSION" <<'PY'
+          import re, sys
+          assert all(re.fullmatch(r"\d+\.\d+\.\d+", value) for value in sys.argv[1:])
+          assert tuple(map(int, sys.argv[2].split('.'))) > tuple(map(int, sys.argv[1].split('.')))
+          PY
+          printf 'PREVIOUS_VERSION_CODE=%s\n' "$OLD_CODE" >> "$GITHUB_ENV"
+      - name: Restore permanent signing identity
+        env:
+          SOOP_SIGNING_PASSPHRASE: ${{ secrets.SOOP_SIGNING_PASSPHRASE }}
+        run: bash tools/signing.sh restore
+      - name: Sign the verified local APK
+        env:
+          SOOP_SIGNING_PASSPHRASE: ${{ secrets.SOOP_SIGNING_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-output
+          APK="release-output/soop-downloader-android-v$VERSION.apk"
+          "$BT/zipalign" -P 16 -f 4 "$RUNNER_TEMP/soop-prebuilt/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$SOOP_KEYSTORE" --ks-key-alias soop-release \
+            --ks-pass env:SOOP_SIGNING_PASSPHRASE --v2-signing-enabled true --v3-signing-enabled true \
+            --v4-signing-enabled false --out "$APK" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee release-output/signature.txt
+          grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' release-output/signature.txt
+          CERT="$(sed -n 's/^.* certificate SHA-256 digest: //p' release-output/signature.txt)"
+          test "$CERT" = "$(tr -d '\r\n ' < signing/certificate.sha256)"
+          "$BT/zipalign" -c -P 16 -v 4 "$APK"
+          "$BT/aapt" dump badging "$APK" > "$RUNNER_TEMP/signed-package.txt"
+          cmp "$RUNNER_TEMP/soop-prebuilt/package.txt" "$RUNNER_TEMP/signed-package.txt"
+          SIGNED_SHA256="$(sha256sum "$APK" | cut -d ' ' -f 1)"
+          (cd release-output && sha256sum "soop-downloader-android-v$VERSION.apk" > SHA256SUMS)
+          printf 'source_sha=%s\nsource_tree=%s\ninput_commit=%s\nunsigned_sha256=%s\nsigned_sha256=%s\nversion=%s\nversion_code=%s\nprevious_version_code=%s\npackage=%s\ncertificate_sha256=%s\nrun_id=%s\nrun_attempt=%s\n' \
+            "$GITHUB_SHA" "$SOURCE_TREE" "$INPUT_COMMIT" "$UNSIGNED_SHA256" "$SIGNED_SHA256" "$VERSION" "$VERSION_CODE" "$PREVIOUS_VERSION_CODE" "$PACKAGE_ID" "$CERT" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > release-output/build-identity.txt
+      - name: Publish and read back stable APK
+        run: |
+          set -euo pipefail
+          printf 'SOOP Downloader %s\n\nSource: %s\n\nVOD와 캐치를 재생 스트리밍 주소에서 최고 화질로 저장합니다. 연령 제한 영상용 SOOP 로그인을 유지하며, 영상·음성을 재인코딩하지 않고 MP4로 저장합니다.\n' "$VERSION" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "SOOP Downloader v$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --latest release-output/*
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq '.object.sha')" = "$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/published"
+          gh release download "v$VERSION" --pattern '*.apk' --dir "$RUNNER_TEMP/published"
+          cmp "release-output/soop-downloader-android-v$VERSION.apk" "$RUNNER_TEMP/published/soop-downloader-android-v$VERSION.apk"
+          gh release view "v$VERSION" --json isDraft,isPrerelease,assets,url
+      - name: Remove plaintext signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/soop-signing" "$RUNNER_TEMP/aligned.apk"
