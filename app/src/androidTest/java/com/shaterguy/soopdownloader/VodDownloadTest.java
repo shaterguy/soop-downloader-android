@@ -37,8 +37,14 @@ public final class VodDownloadTest extends InstrumentationTestCase {
         fixture = new VodFixture(getInstrumentation().getContext());
         if (Build.VERSION.SDK_INT >= 33) getInstrumentation().getUiAutomation()
                 .grantRuntimePermission(context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS);
-        getInstrumentation().runOnMainSync(() -> CookieManager.getInstance().setCookie(
-                "https://api.m.sooplive.com/station/video/a/view", "soop_vod_fixture=local; Domain=.sooplive.com; Path=/; Secure"));
+        getInstrumentation().runOnMainSync(() -> {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setCookie("https://api.m.sooplive.com/station/video/a/view",
+                    "soop_vod_fixture=local; Domain=.sooplive.com; Path=/; Secure");
+            cookies.setCookie("https://api.m.sooplive.com/station/video/a/view",
+                    "soop_age_fixture=; Domain=.sooplive.com; Path=/; Max-Age=0; Secure");
+            cookies.flush();
+        });
     }
 
     @Override protected void tearDown() throws Exception {
@@ -49,8 +55,14 @@ public final class VodDownloadTest extends InstrumentationTestCase {
             for (int i = 0; i < history.length(); i++) {
                 context.getContentResolver().delete(Uri.parse(history.getJSONObject(i).getString("uri")), null, null);
             }
-            getInstrumentation().runOnMainSync(() -> CookieManager.getInstance().setCookie(
-                    "https://api.m.sooplive.com/station/video/a/view", "soop_vod_fixture=; Domain=.sooplive.com; Path=/; Max-Age=0; Secure"));
+            getInstrumentation().runOnMainSync(() -> {
+                CookieManager cookies = CookieManager.getInstance();
+                cookies.setCookie("https://api.m.sooplive.com/station/video/a/view",
+                        "soop_vod_fixture=; Domain=.sooplive.com; Path=/; Max-Age=0; Secure");
+                cookies.setCookie("https://api.m.sooplive.com/station/video/a/view",
+                        "soop_age_fixture=; Domain=.sooplive.com; Path=/; Max-Age=0; Secure");
+                cookies.flush();
+            });
         } finally {
             fixture.close();
             super.tearDown();
@@ -112,7 +124,10 @@ public final class VodDownloadTest extends InstrumentationTestCase {
                 if (intent.getComponent() == null || !SoopLoginActivity.class.getName().equals(
                         intent.getComponent().getClassName())) return null;
                 assertEquals(url, intent.getStringExtra(SoopLoginActivity.RETRY_URL));
-                fixture.loginCompleted = true;
+                CookieManager cookies = CookieManager.getInstance();
+                cookies.setCookie("https://api.m.sooplive.com/station/video/a/view",
+                        "soop_age_fixture=verified; Domain=.sooplive.com; Path=/; Secure");
+                cookies.flush();
                 return new Instrumentation.ActivityResult(Activity.RESULT_OK,
                         new Intent().putExtra(SoopLoginActivity.RETRY_URL, url));
             }
@@ -132,6 +147,8 @@ public final class VodDownloadTest extends InstrumentationTestCase {
                 SystemClock.sleep(100);
             awaitFinished(VodFixture.DENIED);
             verifySaved(VodFixture.DENIED);
+            assertTrue("The new login session must reach the repeated playback request", fixture.apiSawAgeCookie);
+            assertFalse(fixture.mediaSawCookie);
             assertEquals(Arrays.asList("VIEW:" + VodFixture.DENIED, "/" + VodFixture.DENIED + "/1.mp4",
                     "/" + VodFixture.DENIED + "/2.mp4"), fixture.requests);
             assertEquals("", prefs.getString("accountRetryUrl", ""));

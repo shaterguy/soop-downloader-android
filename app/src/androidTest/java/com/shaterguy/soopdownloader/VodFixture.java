@@ -25,8 +25,7 @@ final class VodFixture implements AutoCloseable {
     private static volatile VodFixture active;
     private static boolean installed;
     final List<String> requests = Collections.synchronizedList(new ArrayList<>());
-    volatile boolean apiSawTestCookie, mediaSawCookie;
-    volatile boolean loginCompleted;
+    volatile boolean apiSawTestCookie, apiSawAgeCookie, mediaSawCookie;
     private final byte[] video, hlsVideo, catchVideo;
 
     VodFixture(Context testContext) throws IOException {
@@ -153,7 +152,9 @@ final class VodFixture implements AutoCloseable {
             if (UNAVAILABLE.equals(id)) {
                 json = "{\"result\":1,\"data\":{\"code\":-6205}}";
             } else {
-                String adult = DENIED.equals(id) && !loginCompleted ? "notLogin" : "pass";
+                boolean ageVerified = cookie != null && cookie.contains("soop_age_fixture=verified");
+                if (ageVerified) apiSawAgeCookie = true;
+                String adult = DENIED.equals(id) && !ageVerified ? "notLogin" : "pass";
                 String returnedId = MISMATCH.equals(id) ? ALLOWED : id;
                 json = "{\"result\":1,\"data\":{\"title_no\":" + returnedId
                         + ",\"title\":\"테스트 VOD\",\"adult_status\":\"" + adult
