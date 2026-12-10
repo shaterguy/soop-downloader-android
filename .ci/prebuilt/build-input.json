@@ -1,0 +1,10 @@
+{
+  "certificate_sha256": "9149386260014a262edd345f726dbc9443e434757a2ff1ab494424fbbf872cb4",
+  "package": "com.shaterguy.soopdownloader",
+  "schema": "soop-prebuilt-v1",
+  "source_sha": "cd88517e64a352898385bfe25239b9cfb52471eb",
+  "source_tree": "20498abcfbae8a1ef19754a8c4c7325598eb33a4",
+  "unsigned_sha256": "57378809c24d69fc1d7e93bb6cc43a953f580a5ed3a50bdfffa003102d5d7789",
+  "version": "1.4.3",
+  "version_code": 8
+}
