@@ -43,7 +43,9 @@ jobs:
           mkdir -p "$STAGE"
           gh api "repos/$GITHUB_REPOSITORY/git/commits/$INPUT_COMMIT" > "$STAGE/input-commit.json"
           gh api "repos/$GITHUB_REPOSITORY/contents/.ci/prebuilt/build-input.json?ref=$INPUT_COMMIT" --jq .content | base64 --decode > "$STAGE/build-input.json"
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.ci/prebuilt/unsigned.apk?ref=$INPUT_COMMIT" > "$STAGE/unsigned.apk"
+          APK_BLOB="$(gh api "repos/$GITHUB_REPOSITORY/contents/.ci/prebuilt/unsigned.apk?ref=$INPUT_COMMIT" --jq .sha)"
+          [[ "$APK_BLOB" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/$APK_BLOB" --jq .content | base64 --decode > "$STAGE/unsigned.apk"
           test -s "$STAGE/unsigned.apk"
           BT="$ANDROID_HOME/build-tools/35.0.0"
           echo "BT=$BT" >> "$GITHUB_ENV"
