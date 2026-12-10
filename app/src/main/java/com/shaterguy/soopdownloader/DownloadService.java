@@ -148,7 +148,7 @@ public final class DownloadService extends Service {
             }
             status(job,"저장 완료 · "+quality,100);
         }catch(Exception e){
-            accountFailure=e instanceof Engine.VodPermissionException;
+            accountFailure=e instanceof Engine.LoginRequiredException;
             if (!job.cancelled && accountFailure) main.post(() -> toast(e.getMessage()));
             String message=job.cancelled?"다운로드를 취소했습니다.":e.getMessage();
             if(message==null||message.trim().isEmpty())message="다운로드하지 못했습니다. 네트워크와 영상 주소를 확인해 주세요.";

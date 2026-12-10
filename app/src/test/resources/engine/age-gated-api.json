@@ -1,0 +1,35 @@
+{
+  "result": 1,
+  "data": {
+    "title_no": 213598209,
+    "title": "연령 제한 응답 검증용 VOD",
+    "adult_status": "notLogin",
+    "grade": 19,
+    "file_type": "REVIEW",
+    "sub_upload_type": "",
+    "is_paid": false,
+    "is_ppv": false,
+    "files": [
+      {
+        "idx": 373599759,
+        "title_no": 213598209,
+        "grade": 0,
+        "hide": "N",
+        "duration": 4281000,
+        "file_order": 4,
+        "drm_apply_yn": "N",
+        "file": "https://vod-fixture.sooplive.com/age/part-4-original.m3u8"
+      },
+      {
+        "idx": 373599761,
+        "title_no": 213598209,
+        "grade": 0,
+        "hide": "N",
+        "duration": 111350,
+        "file_order": 5,
+        "drm_apply_yn": "N",
+        "file": "https://vod-fixture.sooplive.com/age/part-5-original.m3u8"
+      }
+    ]
+  }
+}

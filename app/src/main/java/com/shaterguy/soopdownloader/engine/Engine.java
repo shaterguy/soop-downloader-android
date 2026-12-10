@@ -17,8 +17,8 @@ import java.util.*;
 /** Resolves the exact VOD, ranks supplied formats, and saves losslessly as MP4. */
 public final class Engine {
     public interface Listener { void progress(String phase,int percent); boolean isCancelled(); }
-    public static final class VodPermissionException extends IOException {
-        VodPermissionException(String message) { super(message); }
+    public static final class LoginRequiredException extends IOException {
+        LoginRequiredException(String message) { super(message); }
     }
     public static final class Result {
         public final String title; public final int width,height; public final long bytes,duration;
@@ -32,7 +32,7 @@ public final class Engine {
         Engine engine=new Engine(listener,in.url);
         if(in.catchStory){in=engine.resolveCatchStory(in);engine=new Engine(listener,in.url);}
         try {
-            return in.catchVideo ? engine.downloadCatch(in,target) : engine.downloadVod(in,target);
+            return engine.downloadStream(in,target);
         } catch (JSONException malformed) {
             // JSON parser errors can include the authenticated response body in the exception message.
             throw new IOException("SOOP 영상 정보의 형식을 확인할 수 없습니다.");
@@ -52,40 +52,6 @@ public final class Engine {
     private static final class Part {
         final List<MediaPlan.Variant> variants=new ArrayList<>(); long duration;
     }
-    private Result downloadVod(MediaPlan.Input input, File target) throws Exception {
-        check();
-        listener.progress("VOD 다운로드 권한 확인 중", -1);
-        VodDownloads.Api api = form -> new JSONObject(text(VodDownloads.ENDPOINT, form));
-        List<VodDownloads.Part> parts = VodDownloads.list(input.id, api);
-        File parent = prepareTarget(target);
-        List<File> sources = new ArrayList<>();
-        long expectedMs = 0;
-        boolean complete = false;
-        try {
-            for (VodDownloads.Part part : parts) {
-                check();
-                String phase = "원본 VOD 다운로드 · " + (sources.size() + 1) + "/" + parts.size() + " 구간";
-                listener.progress(phase, 0);
-                // Request each URL just before use. Long downloads can outlive later parts' URLs.
-                String url = VodDownloads.mediaUrl(input.id, part, api);
-                File source = File.createTempFile("soop-vod-", ".media", parent);
-                sources.add(source);
-                try (OutputStream out = new BufferedOutputStream(new FileOutputStream(source))) {
-                    copy(url, out, 0, -1, phase);
-                }
-                expectedMs += part.durationMs;
-            }
-            check();
-            listener.progress("원본 화질로 MP4 저장 중", 95);
-            Result result = remux(sources, target, parts.get(0).title, expectedMs);
-            check();
-            complete = true;
-            return result;
-        } finally {
-            for (File source : sources) source.delete();
-            if (!complete) target.delete();
-        }
-    }
     private static File prepareTarget(File target) throws IOException {
         File parent = target.getAbsoluteFile().getParentFile();
         if (parent == null || (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())) {
@@ -94,14 +60,11 @@ public final class Engine {
         if (target.exists()) throw new IOException("동일한 임시 파일이 이미 있습니다.");
         return parent;
     }
-    private Result downloadCatch(MediaPlan.Input in,File target) throws Exception {
+    private Result downloadStream(MediaPlan.Input in,File target) throws Exception {
         check();listener.progress("제공 화질 확인 중",-1);
-        JSONObject response=new JSONObject(text("https://api.m.sooplive.com/station/video/a/catchview",
-            "nTitleNo="+in.id+"&nApiLevel=10&nTargetTitleNo="+in.id+"&nPageNo=1&nLimit=10"));
-        JSONObject data=exactCatch(response,in.id);
-        String adult=data.optString("adult_status","pass");
-        if(!adult.isEmpty()&&!"pass".equals(adult)) throw new IOException("이 영상은 SOOP 로그인 또는 본인 확인이 필요합니다.");
-        if(!data.optString("sub_upload_type").isEmpty()||data.optBoolean("is_paid")||data.optBoolean("is_ppv")) throw new IOException("이 영상은 별도 시청 권한이 필요합니다.");
+        JSONObject response=new JSONObject(text("https://api.m.sooplive.com/station/video/a/"+(in.catchVideo?"catchview":"view"),
+            "nTitleNo="+in.id+"&nApiLevel=10"+(in.catchVideo?"&nTargetTitleNo="+in.id+"&nPageNo=1&nLimit=10":"")));
+        JSONObject data=exactVideo(response,in);
         JSONArray files=data.optJSONArray("files");
         if(files==null||files.length()==0) throw new IOException("영상 파일이 없거나 시청 권한이 필요합니다.");
         SortedMap<Integer,Part> parts=new TreeMap<>();
@@ -126,17 +89,18 @@ public final class Engine {
                 check();MediaPlan.Selection selected=MediaPlan.select(part.variants,url->text(url,null));
                 MediaPlan.Variant best=selected.variant;
                 String detail=best.width>0?best.width+" × "+best.height:"원본";
-                listener.progress("최고 화질 "+detail+" · "+(++n)+"/"+parts.size()+" 구간",0);
+                String phase="최고 화질 "+detail+" · "+(++n)+"/"+parts.size()+" 구간";
+                listener.progress(phase,0);
                 File raw=File.createTempFile("soop-part-",".media",parent);temporary.add(raw);
                 String manifest=selected.manifest;
                 if(manifest!=null) {
                     MediaPlan.Playlist playlist=MediaPlan.playlist(manifest,best.url);int index=0;
                     try(OutputStream out=new BufferedOutputStream(new FileOutputStream(raw))) {
-                        for(MediaPlan.Segment s:playlist.segments) {check();copy(s.url,out,s.offset,s.length);listener.progress("최고 화질 "+detail+" · "+n+"/"+parts.size()+" 구간",++index*90/playlist.segments.size());}
+                        for(MediaPlan.Segment s:playlist.segments) {check();copy(s.url,out,s.offset,s.length);listener.progress(phase,++index*90/playlist.segments.size());}
                     }
                     expected+=(long)(playlist.seconds*1000);
                 } else {
-                    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(raw))){copy(best.url,out,0,-1);}expected+=part.duration;
+                    try(OutputStream out=new BufferedOutputStream(new FileOutputStream(raw))){copy(best.url,out,0,-1,phase);}expected+=part.duration;
                 }
                 downloaded.add(raw);
             }
@@ -156,35 +120,55 @@ public final class Engine {
         candidate.preference="original".equals(f.optString("name"))?1:0;
         part.variants.add(candidate);
     }
-    private static JSONObject exactCatch(JSONObject response,String id) throws Exception {
+    static JSONObject exactVideo(JSONObject response,MediaPlan.Input in) throws IOException {
         if(response.optInt("result",0)!=1) throw new IOException("영상을 조회할 수 없습니다. 삭제 또는 시청 제한 여부를 확인해 주세요.");
-        JSONArray list=response.optJSONArray("data");
-        if(list!=null)for(int i=0;i<list.length();i++){
-            JSONObject video=list.optJSONObject(i);
-            if(video!=null&&id.equals(video.optString("title_no")))return video;
+        JSONObject data=null;
+        if(in.catchVideo) {
+            JSONArray list=response.optJSONArray("data");
+            if(list!=null)for(int i=0;i<list.length();i++){
+                JSONObject video=list.optJSONObject(i);
+                if(video!=null&&in.id.equals(video.optString("title_no"))){data=video;break;}
+            }
+            if(data==null)throw new IOException("요청한 캐치를 찾을 수 없습니다. 다른 추천 영상은 저장하지 않습니다.");
+        } else {
+            data=response.optJSONObject("data");
+            if(data==null)throw new IOException("영상 응답 형식이 변경되었습니다.");
+            if(data.optInt("code",0)<0)throw new IOException("삭제되었거나 비공개인 영상입니다 (응답 코드 "+data.optInt("code")+").");
+            if(!in.id.equals(data.optString("title_no")))throw new IOException("요청한 영상과 서버 응답이 일치하지 않습니다.");
         }
-        throw new IOException("요청한 캐치를 찾을 수 없습니다. 다른 추천 영상은 저장하지 않습니다.");
+        // Some age-restricted responses include playable all-ages parts. Never save only that subset.
+        String adult=data.optString("adult_status","pass");
+        if(!adult.isEmpty()&&!"pass".equals(adult))
+            throw new LoginRequiredException("이 영상은 SOOP 로그인 또는 본인 확인이 필요합니다. 로그인 후 같은 영상을 다시 시도해 주세요.");
+        return data;
+    }
+    static boolean isPlaybackApi(URI uri) {
+        String path=uri.getPath();
+        return "https".equalsIgnoreCase(uri.getScheme())
+                && "api.m.sooplive.com".equalsIgnoreCase(uri.getHost())
+                && uri.getUserInfo()==null && (uri.getPort()==-1||uri.getPort()==443)
+                && ("/station/video/a/view".equals(path)||"/station/video/a/catchview".equals(path));
     }
     private HttpURLConnection open(String url,String post,long offset,long length) throws Exception {
         URI uri=MediaPlan.trusted(url);
-        boolean downloadApi = post != null && VodDownloads.ENDPOINT.equals(url);
         for(int redirects=0;redirects<6;redirects++) {
             check();HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
             c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent",UA);c.setRequestProperty("Referer",referer);c.setRequestProperty("Origin","https://vod.sooplive.com");c.setRequestProperty("Accept-Encoding","identity");
-            if (downloadApi) {
-                String cookies = CookieManager.getInstance().getCookie(VodDownloads.ENDPOINT);
+            // Re-evaluate each redirect and ask CookieManager for this exact URL.
+            boolean playbackApi = isPlaybackApi(uri);
+            if (playbackApi) {
+                String cookies = CookieManager.getInstance().getCookie(uri.toString());
                 if (cookies != null && !cookies.isEmpty()) c.setRequestProperty("Cookie", cookies);
             }
             if(length>=0)c.setRequestProperty("Range","bytes="+offset+"-"+(offset+length-1));
             if(post!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");try(OutputStream o=c.getOutputStream()){o.write(post.getBytes(StandardCharsets.UTF_8));}}
             int status=c.getResponseCode();
-            if(downloadApi && (status==401 || status==403)){
+            if(playbackApi && (status==401 || status==403)){
                 c.disconnect();
-                if (status == 401) throw new VodPermissionException("SOOP 로그인이 필요합니다 (HTTP 401). 다운로드 권한이 있는 계정으로 로그인해 주세요.");
-                throw new VodPermissionException("SOOP가 다운로드 요청을 거절했습니다 (HTTP 403). 현재 계정의 다운로드 권한을 확인해 주세요.");
+                throw new LoginRequiredException("SOOP 로그인이 필요하거나 현재 계정으로 재생할 수 없는 영상입니다 (HTTP "+status+").");
             }
-            if(status>=300&&status<400){String location=c.getHeaderField("Location");c.disconnect();if(downloadApi)throw new IOException("SOOP 다운로드 권한 서버의 응답을 확인할 수 없습니다.");if(location==null)throw new IOException("잘못된 서버 이동 응답입니다.");uri=MediaPlan.trusted(uri.resolve(location).toString());continue;}
+            if(status>=300&&status<400){String location=c.getHeaderField("Location");c.disconnect();if(location==null)throw new IOException("잘못된 서버 이동 응답입니다.");uri=MediaPlan.trusted(uri.resolve(location).toString());continue;}
             if(status<200||status>=300){c.disconnect();throw new IOException("영상 서버 응답 오류 (HTTP "+status+"). 낮은 화질로 변경하지 않았습니다.");}
             if(length>=0&&status!=206){c.disconnect();throw new IOException("영상 서버가 구간 다운로드를 지원하지 않습니다.");}
             return c;

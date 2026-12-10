@@ -38,7 +38,7 @@ public final class VodDownloadTest extends InstrumentationTestCase {
         if (Build.VERSION.SDK_INT >= 33) getInstrumentation().getUiAutomation()
                 .grantRuntimePermission(context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS);
         getInstrumentation().runOnMainSync(() -> CookieManager.getInstance().setCookie(
-                "https://vod.sooplive.com/api/", "soop_vod_fixture=local; Path=/api/; Secure"));
+                "https://api.m.sooplive.com/station/video/a/view", "soop_vod_fixture=local; Domain=.sooplive.com; Path=/; Secure"));
     }
 
     @Override protected void tearDown() throws Exception {
@@ -50,7 +50,7 @@ public final class VodDownloadTest extends InstrumentationTestCase {
                 context.getContentResolver().delete(Uri.parse(history.getJSONObject(i).getString("uri")), null, null);
             }
             getInstrumentation().runOnMainSync(() -> CookieManager.getInstance().setCookie(
-                    "https://vod.sooplive.com/api/", "soop_vod_fixture=; Path=/api/; Max-Age=0; Secure"));
+                    "https://api.m.sooplive.com/station/video/a/view", "soop_vod_fixture=; Domain=.sooplive.com; Path=/; Max-Age=0; Secure"));
         } finally {
             fixture.close();
             super.tearDown();
@@ -61,9 +61,9 @@ public final class VodDownloadTest extends InstrumentationTestCase {
         share(VodFixture.ALLOWED);
         awaitFinished(VodFixture.ALLOWED);
         verifySaved(VodFixture.ALLOWED);
-        assertEquals(Arrays.asList("CHK", "LIST", "DOWN_URL", "/" + VodFixture.ALLOWED + "/1.mp4",
-                "DOWN_URL", "/" + VodFixture.ALLOWED + "/2.mp4"), fixture.requests);
-        assertTrue("SOOP grant endpoint receives its scoped session", fixture.apiSawTestCookie);
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.ALLOWED, "/" + VodFixture.ALLOWED + "/1.mp4",
+                "/" + VodFixture.ALLOWED + "/2.mp4"), fixture.requests);
+        assertTrue("SOOP playback API receives its URL-scoped session", fixture.apiSawTestCookie);
         assertFalse("Media origin must never receive login cookies", fixture.mediaSawCookie);
     }
 
@@ -84,11 +84,11 @@ public final class VodDownloadTest extends InstrumentationTestCase {
         verifySaved(VodFixture.ALLOWED);
     }
 
-    public void testDeniedShareNeverRequestsMedia() throws Exception {
+    public void testAgeRestrictedShareNeverSavesReturnedAllAgesParts() throws Exception {
         share(VodFixture.DENIED);
         awaitFinished(VodFixture.DENIED);
-        assertEquals(Arrays.asList("CHK"), fixture.requests);
-        assertTrue(prefs.getString("phase", "").contains("다운로드 권한이 없습니다"));
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.DENIED), fixture.requests);
+        assertTrue(prefs.getString("phase", "").contains("로그인 또는 본인 확인"));
         verifyNothingSaved();
     }
 
@@ -112,7 +112,7 @@ public final class VodDownloadTest extends InstrumentationTestCase {
                 if (intent.getComponent() == null || !SoopLoginActivity.class.getName().equals(
                         intent.getComponent().getClassName())) return null;
                 assertEquals(url, intent.getStringExtra(SoopLoginActivity.RETRY_URL));
-                fixture.grantAfterLogin = true;
+                fixture.loginCompleted = true;
                 return new Instrumentation.ActivityResult(Activity.RESULT_OK,
                         new Intent().putExtra(SoopLoginActivity.RETRY_URL, url));
             }
@@ -132,31 +132,60 @@ public final class VodDownloadTest extends InstrumentationTestCase {
                 SystemClock.sleep(100);
             awaitFinished(VodFixture.DENIED);
             verifySaved(VodFixture.DENIED);
-            assertEquals(Arrays.asList("CHK", "LIST", "DOWN_URL", "/" + VodFixture.DENIED + "/1.mp4",
-                    "DOWN_URL", "/" + VodFixture.DENIED + "/2.mp4"), fixture.requests);
+            assertEquals(Arrays.asList("VIEW:" + VodFixture.DENIED, "/" + VodFixture.DENIED + "/1.mp4",
+                    "/" + VodFixture.DENIED + "/2.mp4"), fixture.requests);
             assertEquals("", prefs.getString("accountRetryUrl", ""));
         } finally {
             getInstrumentation().removeMonitor(login);
         }
     }
 
-    public void testServerExplainsFailedPermissionCheckInShareFlow() throws Exception {
-        share(VodFixture.ACCOUNT_DENIED);
-        awaitFinished(VodFixture.ACCOUNT_DENIED);
-        assertEquals(Arrays.asList("CHK"), fixture.requests);
-        String phase = prefs.getString("phase", "");
-        assertTrue(phase, phase.contains("응답 코드 -2"));
-        assertTrue(phase, phase.contains("다운로드 권한이 없습니다."));
-        assertEquals("https://vod.sooplive.com/player/" + VodFixture.ACCOUNT_DENIED,
-                prefs.getString("accountRetryUrl", ""));
+    public void testUnavailableVodDoesNotPretendThatLoggingInFixesIt() throws Exception {
+        share(VodFixture.UNAVAILABLE);
+        awaitFinished(VodFixture.UNAVAILABLE);
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.UNAVAILABLE), fixture.requests);
+        assertTrue(prefs.getString("phase", "").contains("응답 코드 -6205"));
+        assertEquals("", prefs.getString("accountRetryUrl", ""));
         verifyNothingSaved();
     }
 
-    public void testGrantRevokedBetweenPartsDiscardsPartialFile() throws Exception {
+    public void testWrongVideoResponseNeverRequestsMedia() throws Exception {
+        share(VodFixture.MISMATCH);
+        awaitFinished(VodFixture.MISMATCH);
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.MISMATCH), fixture.requests);
+        assertTrue(prefs.getString("phase", "").contains("요청한 영상과 서버 응답이 일치하지 않습니다"));
+        verifyNothingSaved();
+    }
+
+    public void testStreamFailureBetweenPartsDiscardsPartialFile() throws Exception {
         share(VodFixture.REVOKED);
         awaitFinished(VodFixture.REVOKED);
-        assertEquals(Arrays.asList("CHK", "LIST", "DOWN_URL", "/" + VodFixture.REVOKED + "/1.mp4", "DOWN_URL"),
-                fixture.requests);
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.REVOKED, "/" + VodFixture.REVOKED + "/1.mp4",
+                "/" + VodFixture.REVOKED + "/2.mp4"), fixture.requests);
+        verifyNothingSaved();
+    }
+
+    public void testHlsMasterAndByteRangesPublishBothPartsWithAudio() throws Exception {
+        share(VodFixture.HLS);
+        awaitFinished(VodFixture.HLS);
+        verifySaved(VodFixture.HLS);
+        String first = "/" + VodFixture.HLS + "/1/", second = "/" + VodFixture.HLS + "/2/";
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.HLS,
+                first + "master.smil/manifest.m3u8", first + "original.m3u8",
+                first + "media.mp4", first + "media.mp4",
+                second + "master.smil/manifest.m3u8", second + "original.m3u8",
+                second + "media.mp4", second + "media.mp4"), fixture.requests);
+        assertTrue(fixture.apiSawTestCookie);
+        assertFalse(fixture.mediaSawCookie);
+    }
+
+    public void testHighestQualityFailureNeverDownloadsLowerVariant() throws Exception {
+        share(VodFixture.BEST_FAIL);
+        awaitFinished(VodFixture.BEST_FAIL);
+        String first = "/" + VodFixture.BEST_FAIL + "/1/";
+        assertEquals(Arrays.asList("VIEW:" + VodFixture.BEST_FAIL,
+                first + "master.smil/manifest.m3u8", first + "original.m3u8"), fixture.requests);
+        assertTrue(prefs.getString("phase", "").contains("HTTP 500"));
         verifyNothingSaved();
     }
 

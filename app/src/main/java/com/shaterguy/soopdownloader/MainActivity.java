@@ -160,7 +160,7 @@ public final class MainActivity extends Activity {
     }
     private void manageAccount() {
         new AlertDialog.Builder(this).setTitle("SOOP 계정")
-                .setMessage("VOD는 SOOP에서 다운로드를 허용한 계정으로 저장할 수 있습니다. 로그인한 뒤 영상 링크를 다시 공유하거나 붙여 넣어 주세요.")
+                .setMessage("연령 제한 등으로 로그인이 필요한 영상은 SOOP 계정으로 로그인한 뒤 저장할 수 있습니다. 로그인 후 같은 영상의 다운로드를 다시 시도해 주세요.")
                 .setPositiveButton("로그인", (dialog, which) -> startActivity(new Intent(this, SoopLoginActivity.class)))
                 .setNeutralButton("로그아웃", (dialog, which) -> {
                     android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
@@ -180,4 +180,3 @@ public final class MainActivity extends Activity {
     private int dp(int x){return (int)(x*getResources().getDisplayMetrics().density+.5f);}
     private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
 }
-
